@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Інтерактивна студія: додавайте трикутники, трапеції, кола, овали, прямокутники й лінії, змінюйте їхню форму, колір, контур, прозорість, фон і порядок шарів та експортуйте полотно в PNG.">
+  <meta name="theme-color" content="#EFEBE3">
+  <title>Інтерактивна студія</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-name">ІНТЕРАКТИВНА СТУДІЯ</span>
+      </div>
+
+      <div class="top-actions">
+        <button class="btn btn-ghost" id="deleteBtn" type="button" title="Спочатку оберіть фігуру" aria-label="Видалити обрану фігуру" disabled>
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4.5 7h15M9.5 7V4.8h5V7M7 7l.9 12.2h8.2L17 7M10.2 10.5v5.5M13.8 10.5v5.5"/>
+          </svg>
+          <span class="btn-label">Видалити</span>
+        </button>
+        <button class="btn btn-dark" id="resetBtn" type="button" title="Скинути сцену до порожнього полотна" aria-label="Скинути сцену до порожнього полотна">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/>
+            <path d="M4.5 4.5v4h4"/>
+          </svg>
+          <span class="btn-label">Скинути</span>
+        </button>
+        <button class="btn btn-ghost" id="exportBtn" type="button" title="Експортувати полотно в PNG з прозорим фоном" aria-label="Експортувати полотно в PNG з прозорим фоном">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 4v11M7.5 10.5 12 15l4.5-4.5"/>
+            <path d="M4.5 16.5v1.6c0 .8.6 1.4 1.4 1.4h12.2c.8 0 1.4-.6 1.4-1.4v-1.6"/>
+          </svg>
+          <span class="btn-label">Експорт PNG</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="workspace">
+      <section class="stage-frame" aria-label="Полотно з фігурами">
+        <div class="stage" id="stage" tabindex="0" role="application"
+             aria-label="Полотно. Перетягуйте фігури за площу, а вершини чи ручки обраної фігури — за білі точки. Клік по фігурі обирає її, клік по порожньому місцю знімає вибір. Стрілки на клавіатурі рухають обрану фігуру.">
+          <div class="stage-top">
+            <div class="stage-corner">
+              <button class="stage-mode-btn" id="fullscreenBtn" type="button" title="Розгорнути полотно на весь екран" aria-label="Розгорнути полотно на весь екран" aria-pressed="false">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 4.5H4.5V9M15 4.5h4.5V9M9 19.5H4.5V15M15 19.5h4.5V15"/>
+                </svg>
+                <span>На весь екран</span>
+              </button>
+              <button class="stage-mode-btn stage-mode-exit" id="exitFullscreenBtn" type="button" title="Повернутися до звичайного режиму" aria-label="Повернутися до звичайного режиму">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M9 9H4.5V4.5M15 9h4.5V4.5M9 15H4.5v4.5M15 15h4.5v4.5"/>
+                </svg>
+                <span>Звичайний режим</span>
+              </button>
+            </div>
+            <div class="coords" aria-hidden="true">
+              <span class="coord"><span class="coord-key">X</span><span class="coord-val" id="posX">—</span></span>
+              <span class="coord"><span class="coord-key">Y</span><span class="coord-val" id="posY">—</span></span>
+            </div>
+          </div>
+
+          <svg class="canvas" id="canvas" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <rect class="backdrop" id="backdrop" x="0" y="0" width="100%" height="100%" aria-hidden="true"></rect>
+            <g id="scene"></g>
+            <g id="handles"></g>
+            <circle class="snap-marker" id="snapMarker" r="10" aria-hidden="true"/>
+          </svg>
+        </div>
+      </section>
+
+      <aside class="panel" aria-label="Налаштування фігур">
+        <section class="panel-section">
+          <div class="control-row bg-row" id="bgRow">
+            <div class="section-head bg-head">
+              <h2>Фон полотна</h2>
+              <output id="bgState">Прозорий</output>
+            </div>
+            <div class="bg-controls">
+              <div class="bg-toggle" role="group" aria-label="Фон полотна">
+                <button class="bg-option is-active" id="bgTransparentBtn" type="button" aria-pressed="true" title="Прозорий фон полотна">Прозорий</button>
+                <button class="bg-option" id="bgFillBtn" type="button" aria-pressed="false" title="Заливка фону полотна кольором">Заливка</button>
+              </div>
+              <label class="color-pill bg-pick is-disabled" id="bgPick" title="Обрати колір заливки фону">
+                <input type="color" id="bgColorPicker" value="#efebe3" aria-label="Колір заливки фону" disabled>
+                <span class="pill-swatch" id="bgSwatch" aria-hidden="true"></span>
+                <span class="pill-hex">Колір</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="section-head">
+            <h2>Колір</h2>
+          </div>
+
+          <div class="color-block" id="colorBlock">
+            <span class="current-color" id="currentColor" aria-hidden="true">
+              <span class="current-color-fill" id="currentColorFill"></span>
+            </span>
+            <div class="color-copy">
+              <strong id="colorName">Білий</strong>
+              <span id="hexLabel">#FFFFFF</span>
+            </div>
+            <button class="btn btn-soft color-open" id="colorOpenBtn" type="button" title="Відкрити палітру кольорів" aria-label="Відкрити палітру кольорів" aria-expanded="false" aria-controls="palette">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.2 0 1.9-.8 1.9-1.7 0-1.2-.8-1.7-.8-2.7 0-1 .8-1.7 1.8-1.7h1.7a4.4 4.4 0 0 0 4.4-4.4c0-3.6-4-6.5-9-6.5Z"/>
+                <circle cx="7.9" cy="11" r="1.1" fill="currentColor" stroke="none"/>
+                <circle cx="10.4" cy="7.6" r="1.1" fill="currentColor" stroke="none"/>
+                <circle cx="14.6" cy="7.6" r="1.1" fill="currentColor" stroke="none"/>
+              </svg>
+              <span class="btn-label">Обрати колір</span>
+            </button>
+
+            <div class="palette" id="palette" role="dialog" aria-label="Палітра кольорів" hidden>
+              <div class="palette-caption">Базові кольори</div>
+              <div class="palette-grid" id="baseSwatches" role="group" aria-label="Базові кольори"></div>
+
+              <div class="palette-caption">Останні власні кольори</div>
+              <div class="palette-grid" id="recentSwatches" role="group" aria-label="Останні власні кольори"></div>
+
+              <label class="palette-manual" id="customColor" title="Обрати власний колір">
+                <input type="color" id="colorPicker" value="#ffffff" aria-label="Обрати власний колір">
+                <span class="manual-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                    <path d="M12 5v14M5 12h14"/>
+                  </svg>
+                </span>
+                <span class="manual-copy">
+                  <strong>Обрати вручну</strong>
+                  <span>Будь-який власний колір</span>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <div class="control-row color-opacity">
+            <div class="control-head">
+              <label for="opacityRange">Прозорість</label>
+              <output id="opacityOut" for="opacityRange">—</output>
+            </div>
+            <input class="range" type="range" id="opacityRange" min="10" max="100" step="1" value="100" aria-label="Прозорість обраної фігури" disabled>
+          </div>
+
+          <div class="stroke-section" id="strokeRow" hidden>
+            <div class="section-head section-head-sub">
+              <h2>Колір контуру</h2>
+            </div>
+
+            <div class="color-block" id="strokeBlock">
+              <span class="current-color" id="strokeCurrentColor" aria-hidden="true">
+                <span class="current-color-fill" id="strokeSwatch"></span>
+              </span>
+              <div class="color-copy">
+                <strong id="strokeColorName">Власний колір</strong>
+                <span id="strokeHex">#1D1C19</span>
+              </div>
+              <button class="btn btn-soft color-open" id="strokeOpenBtn" type="button" title="Відкрити палітру кольорів контуру" aria-label="Відкрити палітру кольорів контуру" aria-expanded="false" aria-controls="strokePalette">
+                <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.2 0 1.9-.8 1.9-1.7 0-1.2-.8-1.7-.8-2.7 0-1 .8-1.7 1.8-1.7h1.7a4.4 4.4 0 0 0 4.4-4.4c0-3.6-4-6.5-9-6.5Z"/>
+                  <circle cx="7.9" cy="11" r="1.1" fill="currentColor" stroke="none"/>
+                  <circle cx="10.4" cy="7.6" r="1.1" fill="currentColor" stroke="none"/>
+                  <circle cx="14.6" cy="7.6" r="1.1" fill="currentColor" stroke="none"/>
+                </svg>
+                <span class="btn-label">Обрати колір</span>
+              </button>
+
+              <div class="palette" id="strokePalette" role="dialog" aria-label="Палітра кольорів контуру" hidden>
+                <div class="palette-caption">Базові кольори</div>
+                <div class="palette-grid" id="strokeBaseSwatches" role="group" aria-label="Базові кольори контуру"></div>
+
+                <div class="palette-caption">Останні власні кольори</div>
+                <div class="palette-grid" id="strokeRecentSwatches" role="group" aria-label="Останні власні кольори контуру"></div>
+
+                <label class="palette-manual" id="strokeCustomColor" title="Обрати власний колір контуру">
+                  <input type="color" id="strokeColorPicker" value="#1d1c19" aria-label="Обрати власний колір контуру">
+                  <span class="manual-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                      <path d="M12 5v14M5 12h14"/>
+                    </svg>
+                  </span>
+                  <span class="manual-copy">
+                    <strong>Обрати вручну</strong>
+                    <span>Будь-який власний колір</span>
+                  </span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="control-row thickness-row" id="thicknessRow" hidden>
+            <div class="control-head">
+              <label for="thicknessRange" id="thicknessLabel">Товщина контуру</label>
+              <output id="thicknessOut" for="thicknessRange">3 px</output>
+            </div>
+            <input class="range" type="range" id="thicknessRange" min="1" max="24" step="1" value="3" aria-label="Товщина контуру обраної фігури">
+          </div>
+
+          <div class="section-head section-head-sub">
+            <h2>Фігура</h2>
+          </div>
+
+          <div class="selection" id="selection">
+            <span class="selection-swatch" id="selectionSwatch" aria-hidden="true"></span>
+            <div class="selection-copy">
+              <span class="field-caption">Обрано</span>
+              <strong id="selectionName">Нічого не обрано</strong>
+            </div>
+            <div class="layer-controls" role="group" aria-label="Порядок фігури">
+              <button class="layer-btn" id="zDownBtn" type="button" title="Опустити нижче" aria-label="Опустити фігуру нижче" disabled>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m6 9.5 6 6 6-6"/>
+                </svg>
+              </button>
+              <span class="selection-count" id="selectionCount" aria-label="Позиція обраної фігури">—</span>
+              <button class="layer-btn" id="zUpBtn" type="button" title="Підняти вище" aria-label="Підняти фігуру вище" disabled>
+                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="m6 14.5 6-6 6 6"/>
+                </svg>
+              </button>
+            </div>
+          </div>
+
+
+          <div class="add-grid" aria-label="Додати фігуру">
+            <button class="btn btn-ghost add-shape" id="addTriangleBtn" type="button" title="Додати новий трикутник" aria-label="Додати новий трикутник">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 5 20 18.5H4L12 5Z"/>
+              </svg>
+              <span>Трикутник</span>
+            </button>
+            <button class="btn btn-ghost add-shape" id="addTrapezoidBtn" type="button" title="Додати нову трапецію" aria-label="Додати нову трапецію">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true">
+                <path d="M7.2 6.5h9.6l3.7 11H3.5l3.7-11Z"/>
+              </svg>
+              <span>Трапеція</span>
+            </button>
+            <button class="btn btn-ghost add-shape" id="addLineBtn" type="button" title="Додати нову лінію" aria-label="Додати нову лінію">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+                <path d="M5 19 19 5"/>
+              </svg>
+              <span>Лінія</span>
+            </button>
+            <button class="btn btn-ghost add-shape" id="addCircleBtn" type="button" title="Додати коло" aria-label="Додати коло">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                <circle cx="12" cy="12" r="7.5"/>
+              </svg>
+              <span>Коло</span>
+            </button>
+            <button class="btn btn-ghost add-shape" id="addEllipseBtn" type="button" title="Додати овал" aria-label="Додати овал">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                <ellipse cx="12" cy="12" rx="9" ry="5.6"/>
+              </svg>
+              <span>Овал</span>
+            </button>
+            <button class="btn btn-ghost add-shape" id="addRectBtn" type="button" title="Додати прямокутник" aria-label="Додати прямокутник">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round" aria-hidden="true">
+                <rect x="4.5" y="6.5" width="15" height="11" rx="1.5"/>
+              </svg>
+              <span>Прямокутник</span>
+            </button>
+          </div>
+        </section>
+      </aside>
+    </main>
+  </div>
+
+  <p class="sr-only" id="a11yStatus" aria-live="polite"></p>
+</body>
+</html>
