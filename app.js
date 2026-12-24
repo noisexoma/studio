@@ -93,8 +93,14 @@
   const customColor = document.getElementById('customColor');
 
   const strokeRow = document.getElementById('strokeRow');
+  const strokeBlock = document.getElementById('strokeBlock');
+  const strokeColorName = document.getElementById('strokeColorName');
+  const strokeOpenBtn = document.getElementById('strokeOpenBtn');
+  const strokePaletteEl = document.getElementById('strokePalette');
+  const strokeBaseSwatchesEl = document.getElementById('strokeBaseSwatches');
+  const strokeRecentSwatchesEl = document.getElementById('strokeRecentSwatches');
   const strokeColorPicker = document.getElementById('strokeColorPicker');
-  const strokeSwatch = document.getElementById('strokeSwatch');
+  const strokeCustomColor = document.getElementById('strokeCustomColor');
   const strokeHex = document.getElementById('strokeHex');
 
   const bgRow = document.getElementById('bgRow');
@@ -109,9 +115,13 @@
   const posYEl = document.getElementById('posY');
   const resetBtn = document.getElementById('resetBtn');
   const exportBtn = document.getElementById('exportBtn');
+  const exportXmlBtn = document.getElementById('exportXmlBtn');
+  const importXmlBtn = document.getElementById('importXmlBtn');
+  const importXmlInput = document.getElementById('importXmlInput');
   const fullscreenBtn = document.getElementById('fullscreenBtn');
   const exitFullscreenBtn = document.getElementById('exitFullscreenBtn');
   const a11yStatus = document.getElementById('a11yStatus');
+  const toastEl = document.getElementById('toast');
 
   const selectionCard = document.getElementById('selection');
   const selectionSwatch = document.getElementById('selectionSwatch');
@@ -154,6 +164,38 @@
   let handlesSignature = '';
 
   let paletteOpen = false;
+  let activePalette = null;
+
+  const fillPalette = {
+    kind: 'fill',
+    block: colorBlock,
+    nameEl: colorName,
+    hexEl: hexLabel,
+    openBtn: colorOpenBtn,
+    paletteEl,
+    baseEl: baseSwatchesEl,
+    recentEl: recentSwatchesEl,
+    pickerEl: colorPicker,
+    manualEl: customColor,
+    defaultColor: '#ffffff',
+  };
+
+  const strokePalette = {
+    kind: 'stroke',
+    block: strokeBlock,
+    nameEl: strokeColorName,
+    hexEl: strokeHex,
+    openBtn: strokeOpenBtn,
+    paletteEl: strokePaletteEl,
+    baseEl: strokeBaseSwatchesEl,
+    recentEl: strokeRecentSwatchesEl,
+    pickerEl: strokeColorPicker,
+    manualEl: strokeCustomColor,
+    defaultColor: STROKE_DEFAULTS.color.toLowerCase(),
+  };
+
+  const paletteControllers = [fillPalette, strokePalette];
+
   let fullscreenActive = false;
   // Камера повноекранного режиму: полотно масштабується без зміни логічного viewBox.
   let fsCamera = { scale: 1, x: 0, y: 0, w: 0, h: 0, viewW: 0, viewH: 0 };
@@ -162,6 +204,7 @@
   let mode = null; // 'move' | ключ ручки ('A', 'B', 'C', 'E', 'W', 'N', 'S', 'NE', ...)
   let drag = null;
   let announceTimer = 0;
+  let toastTimer = 0;
 
   /* ---------- Математика ---------- */
 
@@ -394,13 +437,13 @@
 
   /* ---------- Колір ---------- */
 
-  function normalizeHex(value) {
+  function normalizeHex(value, fallback = BASE.color) {
     let hex = String(value || '').trim().toUpperCase();
     if (!hex.startsWith('#')) hex = `#${hex}`;
     if (/^#[0-9A-F]{3}$/.test(hex)) {
       hex = `#${hex.slice(1).split('').map((char) => char + char).join('')}`;
     }
-    return /^#[0-9A-F]{6}$/.test(hex) ? hex : BASE.color;
+    return /^#[0-9A-F]{6}$/.test(hex) ? hex : fallback;
   }
 
   function presetFor(hex) {
@@ -435,6 +478,21 @@
     announceTimer = window.setTimeout(() => {
       a11yStatus.textContent = message;
     }, 30);
+  }
+
+  function showToast(message) {
+    if (!toastEl) return;
+    window.clearTimeout(toastTimer);
+    toastEl.textContent = message;
+    toastEl.hidden = false;
+    toastTimer = window.setTimeout(() => {
+      toastEl.hidden = true;
+    }, 3200);
+  }
+
+  function notify(message) {
+    announce(message);
+    showToast(message);
   }
 
   /* ---------- Примагнічування ---------- */
@@ -483,9 +541,21 @@
     snapMarker.classList.add('is-visible');
   }
 
-  /* ---------- Палітра ---------- */
+  /* ---------- Палітри кольорів ---------- */
 
-  function makeSwatchButton(hex, name, isCustom) {
+  function isPaletteAllowed(controller) {
+    const selected = selectedShape();
+    if (!selected) return false;
+    if (controller.kind === 'stroke') return selected.type !== 'line';
+    return true;
+  }
+
+  function applyPaletteColor(controller, value, options = {}) {
+    if (controller.kind === 'stroke') applyStrokeColor(value, options);
+    else applyColor(value, options);
+  }
+
+  function makeSwatchButton(controller, hex, name, isCustom) {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'swatch';
@@ -498,36 +568,37 @@
     if (isCustom) button.dataset.custom = 'true';
     button.innerHTML = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.2 8.3 6.5 11.5 12.9 4.6"/></svg>';
     button.addEventListener('click', () => {
-      applyColor(hex, { remember: false });
+      applyPaletteColor(controller, hex, { remember: false });
       closePalette();
     });
     return button;
   }
 
-  function buildBaseSwatches() {
+  function buildBaseSwatches(controller) {
     const fragment = document.createDocumentFragment();
     BASE_COLORS.forEach((preset) => {
-      fragment.appendChild(makeSwatchButton(preset.hex, preset.name, false));
+      fragment.appendChild(makeSwatchButton(controller, preset.hex, preset.name, false));
     });
-    baseSwatchesEl.appendChild(fragment);
+    controller.baseEl.replaceChildren(fragment);
   }
 
   function buildRecentSwatches() {
-    recentSwatchesEl.replaceChildren();
-    const fragment = document.createDocumentFragment();
-    for (let index = 0; index < CUSTOM_SLOTS; index += 1) {
-      const hex = customColors[index];
-      if (hex) {
-        fragment.appendChild(makeSwatchButton(hex, `Власний колір ${hex}`, true));
-      } else {
-        const slot = document.createElement('span');
-        slot.className = 'swatch-slot';
-        slot.dataset.slot = String(index);
-        slot.setAttribute('aria-hidden', 'true');
-        fragment.appendChild(slot);
+    paletteControllers.forEach((controller) => {
+      const fragment = document.createDocumentFragment();
+      for (let index = 0; index < CUSTOM_SLOTS; index += 1) {
+        const hex = customColors[index];
+        if (hex) {
+          fragment.appendChild(makeSwatchButton(controller, hex, `Власний колір ${hex}`, true));
+        } else {
+          const slot = document.createElement('span');
+          slot.className = 'swatch-slot';
+          slot.dataset.slot = String(index);
+          slot.setAttribute('aria-hidden', 'true');
+          fragment.appendChild(slot);
+        }
       }
-    }
-    recentSwatchesEl.appendChild(fragment);
+      controller.recentEl.replaceChildren(fragment);
+    });
   }
 
   function addRecentCustomColor(hex) {
@@ -536,43 +607,55 @@
     buildRecentSwatches();
   }
 
-  function updateSwatchStates() {
-    const selected = selectedShape();
-    const activeColor = selected ? selected.color : null;
-
-    [baseSwatchesEl, recentSwatchesEl].forEach((container) => {
+  function updateControllerSwatches(controller, activeColor, enabled) {
+    [controller.baseEl, controller.recentEl].forEach((container) => {
       container.querySelectorAll('.swatch').forEach((button) => {
-        button.disabled = !selected;
-        const active = Boolean(activeColor && button.dataset.color === activeColor);
+        button.disabled = !enabled;
+        const active = Boolean(enabled && activeColor && button.dataset.color === activeColor);
         button.classList.toggle('is-active', active);
         button.setAttribute('aria-pressed', String(active));
       });
     });
 
-    colorPicker.disabled = !selected;
-    customColor.classList.toggle('is-disabled', !selected);
-    colorPicker.value = selected ? selected.color.toLowerCase() : '#ffffff';
+    controller.pickerEl.disabled = !enabled;
+    controller.manualEl.classList.toggle('is-disabled', !enabled);
+    controller.pickerEl.value = (activeColor || controller.defaultColor).toLowerCase();
   }
 
-  function openPalette() {
-    if (!selectedShape()) return;
+  function updateSwatchStates() {
+    const selected = selectedShape();
+    const fillEnabled = Boolean(selected);
+    const strokeEnabled = Boolean(selected && selected.type !== 'line');
+    const activeStroke = strokeEnabled ? (selected.strokeColor || STROKE_DEFAULTS.color) : null;
+
+    updateControllerSwatches(fillPalette, fillEnabled ? selected.color : null, fillEnabled);
+    updateControllerSwatches(strokePalette, activeStroke, strokeEnabled);
+  }
+
+  function openPalette(controller) {
+    if (!isPaletteAllowed(controller)) return;
+    if (paletteOpen) closePalette();
     paletteOpen = true;
-    paletteEl.hidden = false;
-    colorOpenBtn.setAttribute('aria-expanded', 'true');
-    colorBlock.classList.add('is-open');
+    activePalette = controller;
+    controller.paletteEl.hidden = false;
+    controller.openBtn.setAttribute('aria-expanded', 'true');
+    controller.block.classList.add('is-open');
   }
 
   function closePalette() {
     if (!paletteOpen) return;
+    const controller = activePalette;
     paletteOpen = false;
-    paletteEl.hidden = true;
-    colorOpenBtn.setAttribute('aria-expanded', 'false');
-    colorBlock.classList.remove('is-open');
+    activePalette = null;
+    if (!controller) return;
+    controller.paletteEl.hidden = true;
+    controller.openBtn.setAttribute('aria-expanded', 'false');
+    controller.block.classList.remove('is-open');
   }
 
-  function togglePalette() {
-    if (paletteOpen) closePalette();
-    else openPalette();
+  function togglePalette(controller) {
+    if (paletteOpen && activePalette === controller) closePalette();
+    else openPalette(controller);
   }
 
   /* ---------- Фон полотна ---------- */
@@ -610,13 +693,6 @@
     if (background.color === hex) return;
     background.color = hex;
     background.filled = true;
-    render();
-  }
-
-  function setStrokeColor(value) {
-    const selected = selectedShape();
-    if (!selected || selected.type === 'line') return;
-    selected.strokeColor = normalizeHex(value);
     render();
   }
 
@@ -754,9 +830,12 @@
     thicknessOut.textContent = '—';
 
     strokeRow.hidden = true;
+    strokeBlock.classList.add('is-empty');
+    strokeBlock.style.setProperty('--current-color', 'transparent');
+    strokeColorName.textContent = 'Нічого не обрано';
+    strokeHex.textContent = '—';
+    strokeOpenBtn.disabled = true;
     strokeColorPicker.disabled = true;
-    strokeSwatch.style.setProperty('--pill-color', STROKE_DEFAULTS.color);
-    strokeHex.textContent = STROKE_DEFAULTS.color;
   }
 
   function renderShapeGeometry(shape, node) {
@@ -909,14 +988,19 @@
 
     if (isLine) {
       strokeRow.hidden = true;
+      strokeOpenBtn.disabled = true;
       strokeColorPicker.disabled = true;
+      if (paletteOpen && activePalette === strokePalette) closePalette();
     } else {
       const strokeColor = selected.strokeColor || STROKE_DEFAULTS.color;
       strokeRow.hidden = false;
+      strokeBlock.classList.remove('is-empty');
+      strokeBlock.style.setProperty('--current-color', strokeColor);
+      strokeColorName.textContent = colorNameFor(strokeColor);
+      strokeHex.textContent = strokeColor;
+      strokeOpenBtn.disabled = false;
       strokeColorPicker.disabled = false;
       strokeColorPicker.value = strokeColor.toLowerCase();
-      strokeSwatch.style.setProperty('--pill-color', strokeColor);
-      strokeHex.textContent = strokeColor;
     }
   }
 
@@ -931,6 +1015,18 @@
     selected.color = hex;
     selected.colorName = preset ? preset.name : 'Власний колір';
 
+    if (options.remember) {
+      addRecentCustomColor(hex);
+    }
+    render();
+  }
+
+  function applyStrokeColor(value, options = {}) {
+    const selected = selectedShape();
+    if (!selected || selected.type === 'line') return;
+
+    const hex = normalizeHex(value, STROKE_DEFAULTS.color);
+    selected.strokeColor = hex;
     if (options.remember) {
       addRecentCustomColor(hex);
     }
@@ -955,18 +1051,6 @@
       LINE_DEFAULTS.maxStroke,
     );
     render();
-  }
-
-  function onManualColorInput() {
-    const selected = selectedShape();
-    if (!selected) return;
-    applyColor(colorPicker.value, { remember: false });
-  }
-
-  function onManualColorChange() {
-    const selected = selectedShape();
-    if (!selected) return;
-    applyColor(colorPicker.value, { remember: true });
   }
 
   /* ---------- Створення та вибір ---------- */
@@ -1383,6 +1467,354 @@
     image.src = svgUrl;
   }
 
+
+  /* ---------- Експорт та імпорт схеми XML ---------- */
+
+  function formatXmlNumber(value) {
+    const rounded = Math.round(Number(value) * 1000) / 1000;
+    return String(Object.is(rounded, -0) ? 0 : rounded);
+  }
+
+  function buildExportXml() {
+    const w = Math.max(1, view.w);
+    const h = Math.max(1, view.h);
+    const lines = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      `<triangle-studio version="1" width="${formatXmlNumber(w)}" height="${formatXmlNumber(h)}">`,
+      `  <background filled="${background.filled ? 'true' : 'false'}" color="${normalizeHex(background.color, BACKGROUND_DEFAULTS.color)}"/>`,
+    ];
+
+    if (!shapes.length) {
+      lines.push('  <shapes/>');
+      lines.push('</triangle-studio>');
+      return `${lines.join('\n')}\n`;
+    }
+
+    lines.push('  <shapes>');
+    shapes.forEach((shape) => {
+      const opacity = formatXmlNumber(Number.isFinite(shape.opacity) ? shape.opacity : 1);
+      const color = normalizeHex(shape.color, BASE.color);
+
+      if (shape.type === 'line') {
+        const width = formatXmlNumber(shape.strokeWidth || LINE_DEFAULTS.strokeWidth);
+        lines.push(`    <shape type="line" fill="${color}" stroke-width="${width}" opacity="${opacity}">`);
+        ['A', 'B'].forEach((key) => {
+          const point = shape.points[key];
+          lines.push(`      <point key="${key}" x="${formatXmlNumber(point.x)}" y="${formatXmlNumber(point.y)}"/>`);
+        });
+        lines.push('    </shape>');
+        return;
+      }
+
+      const strokeColor = normalizeHex(shape.strokeColor, STROKE_DEFAULTS.color);
+      const strokeWidth = formatXmlNumber(shape.strokeWidth || STROKE_DEFAULTS.width);
+      const common = `fill="${color}" stroke="${strokeColor}" stroke-width="${strokeWidth}" opacity="${opacity}"`;
+
+      if (shape.type === 'triangle' || shape.type === 'trapezoid') {
+        lines.push(`    <shape type="${shape.type}" ${common}>`);
+        keysFor(shape).forEach((key) => {
+          const point = shape.points[key];
+          lines.push(`      <point key="${key}" x="${formatXmlNumber(point.x)}" y="${formatXmlNumber(point.y)}"/>`);
+        });
+        lines.push('    </shape>');
+        return;
+      }
+
+      if (shape.type === 'circle') {
+        lines.push(`    <shape type="circle" ${common} cx="${formatXmlNumber(shape.cx)}" cy="${formatXmlNumber(shape.cy)}" r="${formatXmlNumber(shape.rx)}"/>`);
+        return;
+      }
+
+      const sizeAttrs = `cx="${formatXmlNumber(shape.cx)}" cy="${formatXmlNumber(shape.cy)}" rx="${formatXmlNumber(shape.rx)}" ry="${formatXmlNumber(shape.ry)}"`;
+      lines.push(`    <shape type="${shape.type}" ${common} ${sizeAttrs}/>`);
+    });
+    lines.push('  </shapes>');
+    lines.push('</triangle-studio>');
+    return `${lines.join('\n')}\n`;
+  }
+
+  function exportXml() {
+    if (!initialized) return;
+    finishDrag();
+    closePalette();
+
+    try {
+      const xml = buildExportXml();
+      const blob = new Blob([xml], { type: 'application/xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      triggerDownload(url, 'triangle-studio.xml');
+      window.setTimeout(() => URL.revokeObjectURL(url), 4000);
+      notify(`Схему експортовано в XML (фігур: ${shapes.length}).`);
+    } catch (error) {
+      notify('Не вдалося експортувати схему в XML.');
+    }
+  }
+
+  function firstXmlChild(parent, localName) {
+    return Array.from(parent.children).find((el) => el.localName === localName) || null;
+  }
+
+  function readXmlNumber(el, name, fallback) {
+    const raw = el.getAttribute(name);
+    if (raw === null || raw.trim() === '') {
+      if (fallback !== undefined) return fallback;
+      throw new Error(`відсутнє значення ${name}`);
+    }
+    const value = Number(raw.trim());
+    if (!Number.isFinite(value)) throw new Error(`некоректне число ${name}`);
+    return value;
+  }
+
+  function parseXmlPoint(el, where) {
+    if (el.localName !== 'point') {
+      throw new Error(`${where}: очікувалися точки <point>`);
+    }
+    const key = (el.getAttribute('key') || '').trim();
+    if (!key) throw new Error(`${where}: у точки не вказано key`);
+    return {
+      key,
+      x: readXmlNumber(el, 'x'),
+      y: readXmlNumber(el, 'y'),
+    };
+  }
+
+  function parseXmlScene(text) {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('файл порожній');
+
+    let doc;
+    try {
+      doc = new DOMParser().parseFromString(text, 'application/xml');
+    } catch (error) {
+      throw new Error('файл містить синтаксичну помилку XML');
+    }
+
+    const root = doc && doc.documentElement;
+    if (!root || doc.getElementsByTagName('parsererror').length) {
+      throw new Error('файл містить синтаксичну помилку XML');
+    }
+    if (root.localName !== 'triangle-studio') {
+      throw new Error('очікувався файл схеми Трикутника');
+    }
+
+    const version = (root.getAttribute('version') || '1').trim();
+    if (version !== '1') throw new Error(`непідтримувана версія схеми (${version.slice(0, 16)})`);
+
+    const width = readXmlNumber(root, 'width');
+    const height = readXmlNumber(root, 'height');
+    if (!(width > 0) || !(height > 0)) throw new Error('некоректні розміри полотна');
+
+    const backgroundEl = firstXmlChild(root, 'background');
+    const nextBackground = { ...BACKGROUND_DEFAULTS };
+    if (backgroundEl) {
+      const filledAttr = (backgroundEl.getAttribute('filled') || '').trim().toLowerCase();
+      if (filledAttr === 'true' || filledAttr === '1') nextBackground.filled = true;
+      else if (filledAttr === '' || filledAttr === 'false' || filledAttr === '0') nextBackground.filled = false;
+      else throw new Error('некоректне значення background.filled');
+      nextBackground.color = normalizeHex(
+        backgroundEl.getAttribute('color'),
+        BACKGROUND_DEFAULTS.color,
+      );
+    }
+
+    const shapesEl = firstXmlChild(root, 'shapes');
+    if (!shapesEl) throw new Error('у файлі відсутній блок <shapes>');
+
+    const nextShapes = [];
+    Array.from(shapesEl.children).forEach((el, index) => {
+      const where = `фігура ${index + 1}`;
+      if (el.localName !== 'shape') {
+        throw new Error(`${where}: невідомий елемент <${el.localName}>`);
+      }
+
+      const type = (el.getAttribute('type') || '').trim();
+      const color = normalizeHex(el.getAttribute('fill'), BASE.color);
+      const opacity = clamp(readXmlNumber(el, 'opacity', 1), OPACITY_MIN / OPACITY_MAX, 1);
+      const rawStrokeWidth = readXmlNumber(
+        el,
+        'stroke-width',
+        type === 'line' ? LINE_DEFAULTS.strokeWidth : STROKE_DEFAULTS.width,
+      );
+      const strokeWidth = clamp(
+        Math.round(rawStrokeWidth),
+        LINE_DEFAULTS.minStroke,
+        LINE_DEFAULTS.maxStroke,
+      );
+
+      if (type === 'line' || type === 'triangle' || type === 'trapezoid') {
+        const keys = type === 'line'
+          ? ['A', 'B']
+          : type === 'triangle'
+            ? ['A', 'B', 'C']
+            : ['A', 'B', 'C', 'D'];
+        const byKey = {};
+        Array.from(el.children).forEach((child) => {
+          const point = parseXmlPoint(child, where);
+          if (!keys.includes(point.key)) throw new Error(`${where}: зайва точка ${point.key}`);
+          if (byKey[point.key]) throw new Error(`${where}: повторюється точка ${point.key}`);
+          byKey[point.key] = { x: point.x, y: point.y };
+        });
+        const points = {};
+        keys.forEach((key) => {
+          if (!byKey[key]) throw new Error(`${where}: відсутня точка ${key}`);
+          points[key] = byKey[key];
+        });
+
+        if (type === 'line') {
+          nextShapes.push({
+            type,
+            color,
+            colorName: colorNameFor(color),
+            opacity,
+            strokeWidth,
+            points,
+          });
+        } else {
+          nextShapes.push({
+            type,
+            color,
+            colorName: colorNameFor(color),
+            opacity,
+            strokeWidth,
+            strokeColor: normalizeHex(el.getAttribute('stroke'), STROKE_DEFAULTS.color),
+            points,
+          });
+        }
+        return;
+      }
+
+      if (type === 'circle' || type === 'ellipse' || type === 'rect') {
+        if (el.children.length) throw new Error(`${where}: зайві вкладені елементи`);
+        const cx = readXmlNumber(el, 'cx');
+        const cy = readXmlNumber(el, 'cy');
+        let rx;
+        let ry;
+        if (type === 'circle') {
+          rx = readXmlNumber(el, 'r');
+          ry = rx;
+        } else {
+          rx = readXmlNumber(el, 'rx');
+          ry = readXmlNumber(el, 'ry');
+        }
+        if (!(rx > 0) || !(ry > 0)) throw new Error(`${where}: некоректний розмір`);
+
+        nextShapes.push({
+          type,
+          color,
+          colorName: colorNameFor(color),
+          opacity,
+          strokeWidth,
+          strokeColor: normalizeHex(el.getAttribute('stroke'), STROKE_DEFAULTS.color),
+          cx,
+          cy,
+          rx,
+          ry,
+        });
+        return;
+      }
+
+      throw new Error(`${where}: невідомий тип фігури "${type.slice(0, 32)}"`);
+    });
+
+    return {
+      width,
+      height,
+      background: nextBackground,
+      shapes: nextShapes,
+    };
+  }
+
+  function fitImportedShape(shape) {
+    const safe = safeRect();
+    const bounds = shapeBounds(shape);
+    const width = bounds.right - bounds.left;
+    const height = bounds.bottom - bounds.top;
+    let scale = 1;
+    if (width > safe.width && width > 0) scale = Math.min(scale, safe.width / width);
+    if (height > safe.height && height > 0) scale = Math.min(scale, safe.height / height);
+    if (scale < 1) scaleShape(shape, scale, centroidOf(shape));
+    clampShapeToStage(shape);
+  }
+
+  // Вписує сцену з файлу в безпечну зону поточного полотна зі збереженням
+  // пропорцій: та сама ширина/висота полотна дає ті самі координати.
+  function remapImportedShape(shape, sourceW, sourceH) {
+    const srcSafeW = Math.max(1, sourceW - INSETS.left - INSETS.right);
+    const srcSafeH = Math.max(1, sourceH - INSETS.top - INSETS.bottom);
+    const dstSafe = safeRect();
+    const scale = Math.min(dstSafe.width / srcSafeW, dstSafe.height / srcSafeH);
+    const srcCx = INSETS.left + srcSafeW / 2;
+    const srcCy = INSETS.top + srcSafeH / 2;
+    const dstCx = (dstSafe.left + dstSafe.right) / 2;
+    const dstCy = (dstSafe.top + dstSafe.bottom) / 2;
+    const dx = dstCx - srcCx * scale;
+    const dy = dstCy - srcCy * scale;
+    const mapX = (x) => x * scale + dx;
+    const mapY = (y) => y * scale + dy;
+
+    if (isPointsShape(shape)) {
+      keysFor(shape).forEach((key) => {
+        shape.points[key].x = mapX(shape.points[key].x);
+        shape.points[key].y = mapY(shape.points[key].y);
+      });
+    } else {
+      shape.cx = mapX(shape.cx);
+      shape.cy = mapY(shape.cy);
+      shape.rx *= scale;
+      shape.ry *= scale;
+    }
+
+    fitImportedShape(shape);
+  }
+
+  function importXmlText(text) {
+    const parsed = parseXmlScene(text);
+    finishDrag();
+    closePalette();
+
+    const imported = parsed.shapes.map((shape) => {
+      nextId += 1;
+      const copy = { ...shape, id: nextId };
+      if (shape.points) copy.points = clonePoints(shape.points, keysFor(shape));
+      remapImportedShape(copy, parsed.width, parsed.height);
+      return copy;
+    });
+
+    shapes = imported;
+    selectedId = null;
+    background.filled = parsed.background.filled;
+    background.color = parsed.background.color;
+    syncScene();
+    render();
+
+    notify(
+      imported.length
+        ? `Імпортовано схему: фігур — ${imported.length}.`
+        : 'Імпортовано порожню схему.',
+    );
+  }
+
+  function readImportFile(file) {
+    if (typeof file.text === 'function') return file.text();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('не вдалося прочитати файл'));
+      reader.readAsText(file);
+    });
+  }
+
+  async function handleImportXmlFile(file) {
+    try {
+      if (!file) return;
+      if (file.size > 5 * 1024 * 1024) throw new Error('файл завеликий');
+      const text = await readImportFile(file);
+      importXmlText(text);
+    } catch (error) {
+      const reason = error && error.message ? error.message : 'невідома помилка';
+      notify(`Не вдалося імпортувати схему: ${reason}.`);
+    }
+  }
+
   /* ---------- Повний екран ---------- */
 
   const FS_VARS = ['--fs-scale', '--fs-x', '--fs-y', '--fs-w', '--fs-h', '--fs-grid', '--fs-grid-x', '--fs-grid-y'];
@@ -1591,7 +2023,7 @@
     if (target.closest('button, a, input, label, select, textarea')) return;
 
     // Відкрита палітра: перший клік поза нею лише закриває палітру.
-    if (paletteOpen && !target.closest('#colorBlock')) {
+    if (paletteOpen && !target.closest('.color-block')) {
       closePalette();
       return;
     }
@@ -1833,8 +2265,9 @@
     if (event.key === 'Escape') {
       if (paletteOpen) {
         event.preventDefault();
+        const controller = activePalette;
         closePalette();
-        colorOpenBtn.focus();
+        if (controller) controller.openBtn.focus();
         return;
       }
       if (fullscreenActive) {
@@ -1890,15 +2323,23 @@
     document.addEventListener('pointerdown', (event) => {
       if (!paletteOpen) return;
       const target = event.target instanceof Element ? event.target : null;
-      if (target && target.closest('#colorBlock')) return;
+      const insideActive = Boolean(
+        target && activePalette && target.closest('.color-block') === activePalette.block,
+      );
+      if (insideActive) return;
       closePalette();
     });
 
-    colorOpenBtn.addEventListener('click', togglePalette);
-    colorPicker.addEventListener('input', onManualColorInput);
-    colorPicker.addEventListener('change', onManualColorChange);
-    strokeColorPicker.addEventListener('input', () => setStrokeColor(strokeColorPicker.value));
-    strokeColorPicker.addEventListener('change', () => setStrokeColor(strokeColorPicker.value));
+    colorOpenBtn.addEventListener('click', () => togglePalette(fillPalette));
+    strokeOpenBtn.addEventListener('click', () => togglePalette(strokePalette));
+    paletteControllers.forEach((controller) => {
+      controller.pickerEl.addEventListener('input', () => {
+        applyPaletteColor(controller, controller.pickerEl.value, { remember: false });
+      });
+      controller.pickerEl.addEventListener('change', () => {
+        applyPaletteColor(controller, controller.pickerEl.value, { remember: true });
+      });
+    });
 
     bgTransparentBtn.addEventListener('click', () => setBackgroundFilled(false));
     bgFillBtn.addEventListener('click', () => setBackgroundFilled(true));
@@ -1907,6 +2348,17 @@
 
     resetBtn.addEventListener('click', resetAll);
     exportBtn.addEventListener('click', exportPng);
+    exportXmlBtn.addEventListener('click', exportXml);
+    importXmlBtn.addEventListener('click', () => {
+      if (!initialized) return;
+      importXmlInput.value = '';
+      importXmlInput.click();
+    });
+    importXmlInput.addEventListener('change', () => {
+      const file = importXmlInput.files && importXmlInput.files[0];
+      importXmlInput.value = '';
+      if (file) handleImportXmlFile(file);
+    });
     fullscreenBtn.addEventListener('click', () => setFullscreen(!fullscreenActive));
     exitFullscreenBtn.addEventListener('click', () => {
       setFullscreen(false);
@@ -1942,7 +2394,7 @@
 
   /* ---------- Старт ---------- */
 
-  buildBaseSwatches();
+  paletteControllers.forEach(buildBaseSwatches);
   buildRecentSwatches();
   bindEvents();
   measureStage();

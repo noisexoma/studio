@@ -84,6 +84,34 @@ label {
   border: 0;
 }
 
+/* ---------- Тост повідомлень ---------- */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 200;
+  max-width: calc(100vw - 32px);
+  margin: 0;
+  padding: 10px 16px;
+  transform: translateX(-50%);
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--surface);
+  box-shadow: 0 18px 40px -20px rgba(29, 28, 25, 0.65);
+  font-family: var(--sans);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+.toast[hidden] {
+  display: none;
+}
+
 :focus-visible {
   outline: 3px solid var(--ink);
   outline-offset: 3px;
@@ -678,7 +706,8 @@ html.is-canvas-fullscreen body {
   text-overflow: ellipsis;
 }
 
-#hexLabel {
+#hexLabel,
+#strokeHex {
   font-family: var(--mono);
   font-size: 11.5px;
   font-weight: 550;
@@ -1413,7 +1442,7 @@ html.is-canvas-fullscreen body {
   }
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1080px) {
   .top-actions {
     gap: 7px;
   }
@@ -1584,6 +1613,29 @@ html.is-canvas-fullscreen body {
   .add-shape svg {
     width: 14px;
     height: 14px;
+  }
+}
+
+@media (max-width: 480px) {
+  .topbar {
+    flex-wrap: wrap;
+    gap: 10px 8px;
+  }
+
+  .brand {
+    flex: 1 1 100%;
+  }
+
+  .top-actions {
+    flex: 1 1 100%;
+    gap: 6px;
+  }
+
+  .top-actions .btn {
+    flex: 1 1 0;
+    width: auto;
+    min-width: 0;
+    height: 38px;
   }
 }
 
