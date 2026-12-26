@@ -263,14 +263,19 @@ label {
   border-radius: 24px;
   background-color: var(--stage);
   background-image: radial-gradient(circle at 1.5px 1.5px, rgba(29, 28, 25, 0.17) 1.35px, transparent 1.65px);
-  background-size: var(--grid-size) var(--grid-size);
-  background-position: var(--grid-offset) var(--grid-offset);
+  background-size: var(--view-grid, var(--grid-size)) var(--view-grid, var(--grid-size));
+  background-position: var(--view-grid-x, var(--grid-offset)) var(--view-grid-y, var(--grid-offset));
   cursor: default;
   outline: none;
   touch-action: pan-y;
   -webkit-user-select: none;
   user-select: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+.stage.is-pannable {
+  cursor: grab;
+  touch-action: none;
 }
 
 .stage:focus-visible {
@@ -311,6 +316,15 @@ label {
   gap: 6px;
 }
 
+.stage-coords {
+  position: absolute;
+  left: 50%;
+  bottom: 16px;
+  z-index: 3;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
 .coord {
   gap: 6px;
   padding: 0 11px;
@@ -339,12 +353,14 @@ label {
 
 .canvas {
   position: absolute;
-  inset: 0;
+  inset: auto;
+  left: var(--view-x, 0px);
+  top: var(--view-y, 0px);
   z-index: 1;
   display: block;
-  width: 100%;
-  height: 100%;
-  touch-action: pan-y;
+  width: var(--view-w, 100%);
+  height: var(--view-h, 100%);
+  touch-action: none;
 }
 
 .backdrop {
@@ -534,6 +550,39 @@ label {
   color: var(--ink);
 }
 
+.zoom-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  pointer-events: none;
+}
+
+.zoom-step {
+  width: 32px;
+  padding: 0;
+  font-size: 16px;
+  font-weight: 620;
+  line-height: 1;
+}
+
+.zoom-reset {
+  min-width: 58px;
+  padding: 0 10px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-step:disabled,
+.zoom-step:disabled:hover {
+  opacity: 0.38;
+  cursor: default;
+  background: rgba(250, 248, 243, 0.55);
+  border-color: rgba(29, 28, 25, 0.08);
+  color: var(--muted);
+  transform: none;
+}
+
 .app.is-canvas-fullscreen {
   position: fixed;
   inset: 0;
@@ -580,7 +629,6 @@ html.is-canvas-fullscreen body {
 .app.is-canvas-fullscreen .stage {
   border: 0;
   border-radius: 0;
-  cursor: grab;
   touch-action: none;
   background-size: var(--fs-grid, 24px) var(--fs-grid, 24px);
   background-position: var(--fs-grid-x, 0px) var(--fs-grid-y, 0px);
@@ -1165,6 +1213,61 @@ html.is-canvas-fullscreen body {
   flex: 0 0 auto;
 }
 
+.canvas-size-row {
+  margin: 0 0 18px;
+  padding: 0 2px;
+}
+
+.canvas-size-row .section-head {
+  margin-bottom: 8px;
+}
+
+.select-wrap {
+  position: relative;
+}
+
+.select-wrap select {
+  width: 100%;
+  height: 38px;
+  padding: 0 38px 0 12px;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 620;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 0.18s ease, background-color 0.18s ease;
+}
+
+.select-wrap select:hover {
+  border-color: var(--line-strong);
+  background: var(--surface);
+}
+
+.select-wrap select:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.select-chevron {
+  position: absolute;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+  transition: color 0.18s ease;
+}
+
+.select-wrap:hover .select-chevron {
+  color: var(--ink);
+}
+
 .control-row[hidden] {
   display: none;
 }
@@ -1513,10 +1616,26 @@ html.is-canvas-fullscreen body {
     right: 12px;
   }
 
+  .stage-coords {
+    bottom: 12px;
+  }
+
   .stage-mode-btn {
     height: 30px;
     padding: 0 10px 0 8px;
     gap: 6px;
+    font-size: 11px;
+  }
+
+  .zoom-step {
+    width: 30px;
+    padding: 0;
+    font-size: 15px;
+  }
+
+  .zoom-reset {
+    min-width: 54px;
+    padding: 0 8px;
     font-size: 11px;
   }
 
@@ -1699,6 +1818,18 @@ html.is-canvas-fullscreen body {
   .stage-mode-btn svg {
     width: 13px;
     height: 13px;
+  }
+
+  .zoom-step {
+    width: 28px;
+    padding: 0;
+    font-size: 14px;
+  }
+
+  .zoom-reset {
+    min-width: 50px;
+    padding: 0 7px;
+    font-size: 10.5px;
   }
 
   .coords {

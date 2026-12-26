@@ -36,8 +36,8 @@
   };
 
   const BACKGROUND_DEFAULTS = {
-    filled: false,
-    color: '#EFEBE3',
+    filled: true,
+    color: '#FFFFFF',
   };
 
   const BOX_DEFAULTS = {
@@ -53,7 +53,18 @@
   const OPACITY_MAX = 100;
   const CUSTOM_SLOTS = 12;
 
+  // Логічний розмір полотна фіксований і не залежить від розміру вікна чи екрана.
+  const CANVAS_DEFAULT_SIZE = 800;
+  const CANVAS_SIZES = Array.from({ length: 10 }, (_, index) => (index + 1) * 100);
+
+  // Візуальний масштаб полотна: не змінює фактичні розміри полотна чи фігур.
+  const ZOOM_DEFAULT = 100;
+  const ZOOM_MIN = 10;
+  const ZOOM_MAX = 300;
+  const ZOOM_STEP = 10;
+
   // Безпечні відступи полотна: зверху та знизу залишаємо місце під підписи інтерфейсу.
+  // Для малих розмірів полотна (100–500 px) відступи пропорційно зменшуються.
   const INSETS = { left: 40, right: 40, top: 82, bottom: 84 };
   const TRIANGLE_KEYS = ['A', 'B', 'C'];
   const TRAPEZOID_KEYS = ['A', 'B', 'C', 'D'];
@@ -110,6 +121,7 @@
   const bgPick = document.getElementById('bgPick');
   const bgColorPicker = document.getElementById('bgColorPicker');
   const bgSwatch = document.getElementById('bgSwatch');
+  const canvasSizeSelect = document.getElementById('canvasSizeSelect');
 
   const posXEl = document.getElementById('posX');
   const posYEl = document.getElementById('posY');
@@ -120,6 +132,10 @@
   const importXmlInput = document.getElementById('importXmlInput');
   const fullscreenBtn = document.getElementById('fullscreenBtn');
   const exitFullscreenBtn = document.getElementById('exitFullscreenBtn');
+  const zoomOutBtn = document.getElementById('zoomOutBtn');
+  const zoomResetBtn = document.getElementById('zoomResetBtn');
+  const zoomLevelEl = document.getElementById('zoomLevel');
+  const zoomInBtn = document.getElementById('zoomInBtn');
   const a11yStatus = document.getElementById('a11yStatus');
   const toastEl = document.getElementById('toast');
 
@@ -145,7 +161,9 @@
 
   /* ---------- Стан ---------- */
 
-  const view = { w: 0, h: 0 };
+  // view.w × view.h — логічний розмір полотна (не залежить від розміру #stage).
+  const view = { w: CANVAS_DEFAULT_SIZE, h: CANVAS_DEFAULT_SIZE };
+  let zoomPercent = ZOOM_DEFAULT;
 
   // Масив shapes — це порядок шарів (від нижнього до верхнього).
   // triangle:  { type:'triangle', points:{A,B,C}, strokeWidth, strokeColor }
@@ -197,8 +215,9 @@
   const paletteControllers = [fillPalette, strokePalette];
 
   let fullscreenActive = false;
-  // Камера повноекранного режиму: полотно масштабується без зміни логічного viewBox.
-  let fsCamera = { scale: 1, x: 0, y: 0, w: 0, h: 0, viewW: 0, viewH: 0 };
+  // Камера перегляду: полотно показується в масштабі 1:1 (1 логічний px = 1 CSS px),
+  // центрується в #stage, а якщо не вміщається — його можна панорамувати.
+  let camera = { scale: 1, x: 0, y: 0, w: 0, h: 0, viewW: 0, viewH: 0 };
   let initialized = false;
   let activePointer = null;
   let mode = null; // 'move' | ключ ручки ('A', 'B', 'C', 'E', 'W', 'N', 'S', 'NE', ...)
@@ -266,14 +285,45 @@
     return { x: sumX / keys.length, y: sumY / keys.length };
   }
 
-  function safeRect() {
+  function insetsFor(width, height) {
+    const safeW = Math.max(1, Number(width) || 1);
+    const safeH = Math.max(1, Number(height) || 1);
     return {
-      left: INSETS.left,
-      top: INSETS.top,
-      right: view.w - INSETS.right,
-      bottom: view.h - INSETS.bottom,
-      width: Math.max(1, view.w - INSETS.left - INSETS.right),
-      height: Math.max(1, view.h - INSETS.top - INSETS.bottom),
+      left: Math.min(INSETS.left, safeW * 0.1),
+      right: Math.min(INSETS.right, safeW * 0.1),
+      top: Math.min(INSETS.top, safeH * 0.18),
+      bottom: Math.min(INSETS.bottom, safeH * 0.18),
+    };
+  }
+
+  function safeRectFor(width, height) {
+    const w = Math.max(1, Number(width) || 1);
+    const h = Math.max(1, Number(height) || 1);
+    const ins = insetsFor(w, h);
+    return {
+      left: ins.left,
+      top: ins.top,
+      right: w - ins.right,
+      bottom: h - ins.bottom,
+      width: Math.max(1, w - ins.left - ins.right),
+      height: Math.max(1, h - ins.top - ins.bottom),
+    };
+  }
+
+  function safeRect() {
+    return safeRectFor(view.w, view.h);
+  }
+
+  // Робоча область редагування — усе логічне полотно від краю до краю.
+  // Безпечні відступи safeRect() лишаються лише для пропорційного вписування XML-імпорту.
+  function canvasRect() {
+    return {
+      left: 0,
+      top: 0,
+      right: view.w,
+      bottom: view.h,
+      width: view.w,
+      height: view.h,
     };
   }
 
@@ -289,31 +339,36 @@
     shape.cy += dy;
   }
 
-  // Обмежує зсув так, щоб прямокутник навколо фігури залишався в безпечній зоні.
+  // Обмежує зсув так, щоб прямокутник навколо фігури залишався в межах полотна.
   function clampDelta(value, min, max) {
     return max >= min ? clamp(value, min, max) : (min + max) / 2;
   }
 
-  function clampShapeToStage(shape) {
+  function clampShapeToRect(shape, safe) {
     const b = shapeBounds(shape);
-    const dx = b.left < INSETS.left
-      ? INSETS.left - b.left
-      : b.right > view.w - INSETS.right
-        ? view.w - INSETS.right - b.right
+    const dx = b.left < safe.left
+      ? safe.left - b.left
+      : b.right > safe.right
+        ? safe.right - b.right
         : 0;
-    const dy = b.top < INSETS.top
-      ? INSETS.top - b.top
-      : b.bottom > view.h - INSETS.bottom
-        ? view.h - INSETS.bottom - b.bottom
+    const dy = b.top < safe.top
+      ? safe.top - b.top
+      : b.bottom > safe.bottom
+        ? safe.bottom - b.bottom
         : 0;
 
     if (dx || dy) translateShape(shape, dx, dy);
   }
 
+  function clampShapeToStage(shape) {
+    clampShapeToRect(shape, canvasRect());
+  }
+
   function translateShapeClamped(shape, dx, dy) {
+    const safe = canvasRect();
     const b = shapeBounds(shape);
-    const tx = clampDelta(dx, INSETS.left - b.left, view.w - INSETS.right - b.right);
-    const ty = clampDelta(dy, INSETS.top - b.top, view.h - INSETS.bottom - b.bottom);
+    const tx = clampDelta(dx, safe.left - b.left, safe.right - b.right);
+    const ty = clampDelta(dy, safe.top - b.top, safe.bottom - b.bottom);
     if (tx || ty) translateShape(shape, tx, ty);
   }
 
@@ -937,8 +992,16 @@
       y: (bounds.top + bounds.bottom) / 2,
     };
 
-    posXEl.textContent = String(Math.round(clamp(center.x, 0, 999))).padStart(3, '0');
-    posYEl.textContent = String(Math.round(clamp(center.y, 0, 999))).padStart(3, '0');
+    // Поки тягнемо вершину/ручку — показуємо її координати; коли обрана
+    // вся фігура (або після відпускання ручки) — координати її центру.
+    let readout = center;
+    if (mode && drag && drag.shapeId === selected.id && mode !== 'move' && mode !== 'pan') {
+      const activeHandle = getHandles(selected).find((handle) => handle.key === mode);
+      if (activeHandle) readout = { x: activeHandle.x, y: activeHandle.y };
+    }
+
+    posXEl.textContent = String(Math.max(0, Math.round(readout.x))).padStart(3, '0');
+    posYEl.textContent = String(Math.max(0, Math.round(readout.y))).padStart(3, '0');
 
     // Компактний блок кольору.
     colorBlock.classList.remove('is-empty');
@@ -1068,7 +1131,7 @@
   // Шукає вільне місце для нової фігури: серед сітки позицій обирає
   // найближчу до центру, яка не перетинається з іншими фігурами.
   function findSpawnCenter(w, h) {
-    const safe = safeRect();
+    const safe = canvasRect();
     const minX = safe.left + w / 2;
     const maxX = safe.right - w / 2;
     const minY = safe.top + h / 2;
@@ -1123,7 +1186,7 @@
   }
 
   function makeAddedTriangle() {
-    const safe = safeRect();
+    const safe = canvasRect();
     const w = Math.min(safe.width, 196, Math.max(96, safe.width * 0.36));
     const h = Math.min(safe.height, 176, Math.max(90, safe.height * 0.36));
     const center = findSpawnCenter(w, h);
@@ -1147,7 +1210,7 @@
   }
 
   function makeAddedTrapezoid() {
-    const safe = safeRect();
+    const safe = canvasRect();
     const w = Math.min(safe.width, 196, Math.max(110, safe.width * 0.36));
     const h = Math.min(safe.height, 162, Math.max(96, safe.height * 0.34));
     const center = findSpawnCenter(w, h);
@@ -1175,7 +1238,7 @@
   }
 
   function makeAddedLine() {
-    const safe = safeRect();
+    const safe = canvasRect();
     const length = Math.min(safe.width, LINE_DEFAULTS.length, Math.max(100, safe.width * 0.5));
     const center = findSpawnCenter(length, 0);
     const paint = colorOfLastCreated();
@@ -1196,7 +1259,7 @@
   }
 
   function makeAddedBox(type) {
-    const safe = safeRect();
+    const safe = canvasRect();
     let rx;
     let ry;
 
@@ -1336,6 +1399,13 @@
     selectedId = null;
     background.filled = BACKGROUND_DEFAULTS.filled;
     background.color = BACKGROUND_DEFAULTS.color;
+    view.w = CANVAS_DEFAULT_SIZE;
+    view.h = CANVAS_DEFAULT_SIZE;
+    zoomPercent = ZOOM_DEFAULT;
+    syncCanvasSizeControl();
+    syncZoomControl();
+    syncCanvasViewBox();
+    updateCamera(true);
     syncScene();
     render();
     announce('Сцену скинуто: полотно порожнє.');
@@ -1723,8 +1793,7 @@
     };
   }
 
-  function fitImportedShape(shape) {
-    const safe = safeRect();
+  function fitShapeToSafe(shape, safe) {
     const bounds = shapeBounds(shape);
     const width = bounds.right - bounds.left;
     const height = bounds.bottom - bounds.top;
@@ -1732,24 +1801,22 @@
     if (width > safe.width && width > 0) scale = Math.min(scale, safe.width / width);
     if (height > safe.height && height > 0) scale = Math.min(scale, safe.height / height);
     if (scale < 1) scaleShape(shape, scale, centroidOf(shape));
-    clampShapeToStage(shape);
+    clampShapeToRect(shape, safe);
   }
 
-  // Вписує сцену з файлу в безпечну зону поточного полотна зі збереженням
-  // пропорцій: та сама ширина/висота полотна дає ті самі координати.
-  function remapImportedShape(shape, sourceW, sourceH) {
-    const srcSafeW = Math.max(1, sourceW - INSETS.left - INSETS.right);
-    const srcSafeH = Math.max(1, sourceH - INSETS.top - INSETS.bottom);
-    const dstSafe = safeRect();
-    const scale = Math.min(dstSafe.width / srcSafeW, dstSafe.height / srcSafeH);
-    const srcCx = INSETS.left + srcSafeW / 2;
-    const srcCy = INSETS.top + srcSafeH / 2;
+  // Вписує фігуру з безпечної зони джерела (srcW × srcH) у безпечну зону
+  // полотна-призначення (dstW × dstH) зі збереженням пропорцій.
+  // За однакових розмірів полотна координати збігаються.
+  function remapShapeBetween(shape, srcW, srcH, dstW, dstH) {
+    const srcSafe = safeRectFor(srcW, srcH);
+    const dstSafe = safeRectFor(dstW, dstH);
+    const scale = Math.min(dstSafe.width / srcSafe.width, dstSafe.height / srcSafe.height);
+    const srcCx = (srcSafe.left + srcSafe.right) / 2;
+    const srcCy = (srcSafe.top + srcSafe.bottom) / 2;
     const dstCx = (dstSafe.left + dstSafe.right) / 2;
     const dstCy = (dstSafe.top + dstSafe.bottom) / 2;
-    const dx = dstCx - srcCx * scale;
-    const dy = dstCy - srcCy * scale;
-    const mapX = (x) => x * scale + dx;
-    const mapY = (y) => y * scale + dy;
+    const mapX = (x) => (x - srcCx) * scale + dstCx;
+    const mapY = (y) => (y - srcCy) * scale + dstCy;
 
     if (isPointsShape(shape)) {
       keysFor(shape).forEach((key) => {
@@ -1763,7 +1830,11 @@
       shape.ry *= scale;
     }
 
-    fitImportedShape(shape);
+    fitShapeToSafe(shape, dstSafe);
+  }
+
+  function remapImportedShape(shape, sourceW, sourceH) {
+    remapShapeBetween(shape, sourceW, sourceH, view.w, view.h);
   }
 
   function importXmlText(text) {
@@ -1815,21 +1886,39 @@
     }
   }
 
-  /* ---------- Повний екран ---------- */
+  /* ---------- Камера полотна та повний екран ---------- */
 
   const FS_VARS = ['--fs-scale', '--fs-x', '--fs-y', '--fs-w', '--fs-h', '--fs-grid', '--fs-grid-x', '--fs-grid-y'];
 
-  function writeFullscreenVars() {
+  function isCameraPannable() {
+    return camera.w > camera.viewW + 0.5 || camera.h > camera.viewH + 0.5;
+  }
+
+  function writeCameraVars() {
     const gridSize = parseFloat(getComputedStyle(stage).getPropertyValue('--grid-size')) || 24;
     const gridOffset = parseFloat(getComputedStyle(stage).getPropertyValue('--grid-offset')) || 12;
-    appEl.style.setProperty('--fs-scale', fsCamera.scale.toFixed(6));
-    appEl.style.setProperty('--fs-x', `${fsCamera.x.toFixed(2)}px`);
-    appEl.style.setProperty('--fs-y', `${fsCamera.y.toFixed(2)}px`);
-    appEl.style.setProperty('--fs-w', `${fsCamera.w.toFixed(2)}px`);
-    appEl.style.setProperty('--fs-h', `${fsCamera.h.toFixed(2)}px`);
-    appEl.style.setProperty('--fs-grid', `${(gridSize * fsCamera.scale).toFixed(2)}px`);
-    appEl.style.setProperty('--fs-grid-x', `${(fsCamera.x + gridOffset * fsCamera.scale).toFixed(2)}px`);
-    appEl.style.setProperty('--fs-grid-y', `${(fsCamera.y + gridOffset * fsCamera.scale).toFixed(2)}px`);
+    appEl.style.setProperty('--view-scale', camera.scale.toFixed(6));
+    appEl.style.setProperty('--view-x', `${camera.x.toFixed(2)}px`);
+    appEl.style.setProperty('--view-y', `${camera.y.toFixed(2)}px`);
+    appEl.style.setProperty('--view-w', `${camera.w.toFixed(2)}px`);
+    appEl.style.setProperty('--view-h', `${camera.h.toFixed(2)}px`);
+    appEl.style.setProperty('--view-grid', `${(gridSize * camera.scale).toFixed(2)}px`);
+    appEl.style.setProperty('--view-grid-x', `${(camera.x + gridOffset * camera.scale).toFixed(2)}px`);
+    appEl.style.setProperty('--view-grid-y', `${(camera.y + gridOffset * camera.scale).toFixed(2)}px`);
+
+    if (fullscreenActive) {
+      // Аліаси для повноекранних правил CSS (і сумісності з попередніми стилями).
+      appEl.style.setProperty('--fs-scale', camera.scale.toFixed(6));
+      appEl.style.setProperty('--fs-x', `${camera.x.toFixed(2)}px`);
+      appEl.style.setProperty('--fs-y', `${camera.y.toFixed(2)}px`);
+      appEl.style.setProperty('--fs-w', `${camera.w.toFixed(2)}px`);
+      appEl.style.setProperty('--fs-h', `${camera.h.toFixed(2)}px`);
+      appEl.style.setProperty('--fs-grid', `${(gridSize * camera.scale).toFixed(2)}px`);
+      appEl.style.setProperty('--fs-grid-x', `${(camera.x + gridOffset * camera.scale).toFixed(2)}px`);
+      appEl.style.setProperty('--fs-grid-y', `${(camera.y + gridOffset * camera.scale).toFixed(2)}px`);
+    }
+
+    stage.classList.toggle('is-pannable', isCameraPannable());
   }
 
   function clearFullscreenVars() {
@@ -1841,31 +1930,63 @@
     return clamp(offset, viewportSize - contentSize, 0);
   }
 
-  // Логічний розмір полотна (view.w × view.h) у повноекранному режимі не змінюється:
-  // змінюється лише масштаб та зсув перегляду, тож фігури не роз'їжджаються.
-  function updateFullscreenCamera(resetPan = false) {
-    if (!fullscreenActive) return;
-    const viewW = Math.max(1, stage.clientWidth);
-    const viewH = Math.max(1, stage.clientHeight);
-    const baseW = Math.max(1, view.w);
-    const baseH = Math.max(1, view.h);
-    const scale = Math.max(viewW / baseW, viewH / baseH);
-    const width = baseW * scale;
-    const height = baseH * scale;
-    const x = clampPanAxis(resetPan ? (viewW - width) / 2 : fsCamera.x, viewW, width);
-    const y = clampPanAxis(resetPan ? (viewH - height) / 2 : fsCamera.y, viewH, height);
-    fsCamera = { scale, x, y, w: width, h: height, viewW, viewH };
-    writeFullscreenVars();
+  function syncZoomControl() {
+    if (zoomLevelEl) zoomLevelEl.textContent = `${zoomPercent}%`;
+    if (zoomOutBtn) zoomOutBtn.disabled = zoomPercent <= ZOOM_MIN;
+    if (zoomInBtn) zoomInBtn.disabled = zoomPercent >= ZOOM_MAX;
+    if (zoomResetBtn) {
+      zoomResetBtn.title = zoomPercent === ZOOM_DEFAULT
+        ? 'Масштаб 100%'
+        : `Повернути масштаб 100% (зараз ${zoomPercent}%)`;
+      zoomResetBtn.setAttribute(
+        'aria-label',
+        `Поточний масштаб ${zoomPercent}%. Натисніть, щоб повернути 100%.`,
+      );
+    }
   }
 
-  function setFullscreenPan(x, y) {
-    if (!fullscreenActive) return;
-    const nextX = clampPanAxis(x, fsCamera.viewW, fsCamera.w);
-    const nextY = clampPanAxis(y, fsCamera.viewH, fsCamera.h);
-    if (nextX === fsCamera.x && nextY === fsCamera.y) return;
-    fsCamera.x = nextX;
-    fsCamera.y = nextY;
-    writeFullscreenVars();
+  function setZoom(percent) {
+    if (!initialized) return;
+    const numeric = Number(percent);
+    if (!Number.isFinite(numeric)) return;
+    const next = clamp(
+      Math.round(numeric / ZOOM_STEP) * ZOOM_STEP,
+      ZOOM_MIN,
+      ZOOM_MAX,
+    );
+    if (next === zoomPercent) {
+      syncZoomControl();
+      return;
+    }
+    finishDrag();
+    zoomPercent = next;
+    updateCamera(true);
+    syncZoomControl();
+    announce(`Масштаб полотна: ${zoomPercent}%.`);
+  }
+
+  // Полотно показується у фактичному масштабі 1:1 (1 логічний px = 1 CSS px),
+  // помноженому на візуальний масштаб. Якщо воно більше за видиму область #stage,
+  // зсув можна змінювати панорамуванням.
+  function updateCamera(resetPan = false) {
+    const viewW = Math.max(1, stage.clientWidth);
+    const viewH = Math.max(1, stage.clientHeight);
+    const scale = zoomPercent / 100;
+    const width = Math.max(1, view.w) * scale;
+    const height = Math.max(1, view.h) * scale;
+    const x = clampPanAxis(resetPan ? (viewW - width) / 2 : camera.x, viewW, width);
+    const y = clampPanAxis(resetPan ? (viewH - height) / 2 : camera.y, viewH, height);
+    camera = { scale, x, y, w: width, h: height, viewW, viewH };
+    writeCameraVars();
+  }
+
+  function setCameraPan(x, y) {
+    const nextX = clampPanAxis(x, camera.viewW, camera.w);
+    const nextY = clampPanAxis(y, camera.viewH, camera.h);
+    if (nextX === camera.x && nextY === camera.y) return;
+    camera.x = nextX;
+    camera.y = nextY;
+    writeCameraVars();
   }
 
   function setFullscreen(active) {
@@ -1884,82 +2005,138 @@
     fullscreenBtn.setAttribute('aria-label', label);
 
     if (fullscreenActive) {
-      updateFullscreenCamera(true);
+      updateCamera(true);
       announce('Полотно розгорнуто на весь екран. Перетягуйте порожнє місце, щоб переміщати полотно.');
     } else {
       clearFullscreenVars();
-      fsCamera = { scale: 1, x: 0, y: 0, w: 0, h: 0, viewW: 0, viewH: 0 };
-      handleResize();
+      updateCamera(true);
       announce('Повернуто звичайний режим.');
+    }
+  }
+
+  /* ---------- Розмір полотна ---------- */
+
+  function normalizeCanvasSize(value) {
+    const size = Number(value);
+    return CANVAS_SIZES.includes(size) ? size : null;
+  }
+
+  function syncCanvasSizeControl() {
+    if (!canvasSizeSelect) return;
+    const width = Math.round(view.w);
+    const height = Math.round(view.h);
+    const isStandard = width === height
+      && Math.abs(view.w - width) < 0.001
+      && Math.abs(view.h - height) < 0.001
+      && CANVAS_SIZES.includes(width);
+    const dynamicOption = canvasSizeSelect.querySelector('option[data-dynamic="true"]');
+
+    if (isStandard) {
+      if (dynamicOption) dynamicOption.remove();
+      canvasSizeSelect.value = String(width);
+      return;
+    }
+
+    const value = `${width}x${height}`;
+    if (!dynamicOption) {
+      const option = document.createElement('option');
+      option.dataset.dynamic = 'true';
+      canvasSizeSelect.appendChild(option);
+    }
+    const temp = canvasSizeSelect.querySelector('option[data-dynamic="true"]');
+    temp.value = value;
+    temp.textContent = `${width} × ${height} (мін.)`;
+    canvasSizeSelect.value = value;
+  }
+
+  function syncCanvasViewBox() {
+    canvas.setAttribute('viewBox', `0 0 ${view.w} ${view.h}`);
+  }
+
+  // Габарити всієї сцени: ширина й висота, які реально займають фігури.
+  function shapeSceneBounds() {
+    if (!shapes.length) return null;
+    let left = Infinity;
+    let top = Infinity;
+    let right = -Infinity;
+    let bottom = -Infinity;
+    shapes.forEach((shape) => {
+      const bounds = shapeBounds(shape);
+      if (![bounds.left, bounds.top, bounds.right, bounds.bottom].every(Number.isFinite)) return;
+      left = Math.min(left, bounds.left);
+      top = Math.min(top, bounds.top);
+      right = Math.max(right, bounds.right);
+      bottom = Math.max(bottom, bounds.bottom);
+    });
+    if (!Number.isFinite(left) || !Number.isFinite(right)) return null;
+    return {
+      left,
+      top,
+      right,
+      bottom,
+      width: right - left,
+      height: bottom - top,
+    };
+  }
+
+  function setCanvasSize(value) {
+    if (!initialized) return;
+    const next = normalizeCanvasSize(value);
+    if (next === null) {
+      syncCanvasSizeControl();
+      return;
+    }
+
+    finishDrag();
+    closePalette();
+    const bounds = shapeSceneBounds();
+    const minWidth = bounds ? Math.ceil(bounds.width - 1e-6) : 0;
+    const minHeight = bounds ? Math.ceil(bounds.height - 1e-6) : 0;
+    const nextW = Math.max(next, Math.max(1, minWidth));
+    const nextH = Math.max(next, Math.max(1, minHeight));
+    if (nextW === view.w && nextH === view.h) {
+      syncCanvasSizeControl();
+      return;
+    }
+
+    const clamped = nextW !== next || nextH !== next;
+    view.w = nextW;
+    view.h = nextH;
+
+    // Фігури не масштабуємо: якщо вони не вміщаються в менше полотно,
+    // зсуваємо всю сцену мінімально, щоб вона вмістилася без обрізання.
+    if (bounds) {
+      let dx = 0;
+      let dy = 0;
+      if (bounds.right > nextW) dx = nextW - bounds.right;
+      else if (bounds.left < 0) dx = -bounds.left;
+      if (bounds.bottom > nextH) dy = nextH - bounds.bottom;
+      else if (bounds.top < 0) dy = -bounds.top;
+      if (dx || dy) shapes.forEach((shape) => translateShape(shape, dx, dy));
+    }
+
+    syncCanvasSizeControl();
+    syncCanvasViewBox();
+    updateCamera(true);
+    render();
+    if (clamped) {
+      announce(`Полотно зменшено до мінімально можливого розміру ${nextW} × ${nextH}, який займають фігури.`);
+    } else {
+      announce(`Розмір полотна змінено: ${next} × ${next}.`);
     }
   }
 
   /* ---------- Полотно та адаптація ---------- */
 
-  function measureStage() {
-    const nextW = Math.max(1, stage.clientWidth);
-    const nextH = Math.max(1, stage.clientHeight);
-    view.w = nextW;
-    view.h = nextH;
-    canvas.setAttribute('viewBox', `0 0 ${nextW} ${nextH}`);
+  function measureStage(resetPan = true) {
+    syncCanvasViewBox();
+    updateCamera(resetPan);
   }
 
   function handleResize() {
-    if (fullscreenActive) {
-      updateFullscreenCamera(false);
-      return;
-    }
-
-    const prevW = view.w;
-    const prevH = view.h;
-    const prevRelative = initialized
-      ? shapes.map((shape) => {
-        const b = shapeBounds(shape);
-        return {
-          x: ((b.left + b.right) / 2) / prevW,
-          y: ((b.top + b.bottom) / 2) / prevH,
-        };
-      })
-      : null;
-
-    measureStage();
-
-    if (!initialized || prevW < 50 || prevH < 50) {
-      initialized = true;
-      finishDrag();
-      shapes = [];
-      selectedId = null;
-      syncScene();
-      render();
-      return;
-    }
-
-    if (view.w === prevW && view.h === prevH) return;
-
-    finishDrag();
-    const safe = safeRect();
-
-    shapes.forEach((shape, index) => {
-      const b = shapeBounds(shape);
-      const width = b.right - b.left;
-      const height = b.bottom - b.top;
-      let scale = 1;
-      if (width > safe.width && width > 0) scale = Math.min(scale, safe.width / width);
-      if (height > safe.height && height > 0) scale = Math.min(scale, safe.height / height);
-      if (scale < 1) scaleShape(shape, scale, centroidOf(shape));
-
-      const nextBounds = shapeBounds(shape);
-      const centerX = (nextBounds.left + nextBounds.right) / 2;
-      const centerY = (nextBounds.top + nextBounds.bottom) / 2;
-      translateShape(
-        shape,
-        prevRelative[index].x * view.w - centerX,
-        prevRelative[index].y * view.h - centerY,
-      );
-      clampShapeToStage(shape);
-    });
-
-    render();
+    const wasPannable = isCameraPannable();
+    updateCamera(false);
+    if (!wasPannable && isCameraPannable()) updateCamera(true);
   }
 
   /* ---------- Перетягування ---------- */
@@ -1979,10 +2156,11 @@
     const right = shape.cx + shape.rx;
     const top = shape.cy - shape.ry;
     const bottom = shape.cy + shape.ry;
-    const safeL = INSETS.left;
-    const safeR = view.w - INSETS.right;
-    const safeT = INSETS.top;
-    const safeB = view.h - INSETS.bottom;
+    const safe = canvasRect();
+    const safeL = safe.left;
+    const safeR = safe.right;
+    const safeT = safe.top;
+    const safeB = safe.bottom;
     const minW = Math.min(MIN_RECT_W, right - left);
     const minH = Math.min(MIN_RECT_H, bottom - top);
 
@@ -2031,10 +2209,10 @@
     const vertexGroup = target.closest('.vertex');
     const body = target.closest('.shape-body, .line-hit');
 
-    // Порожнє місце полотна: у повноекранному режимі перетягування панорамує
-    // масштабоване полотно, а простий клік знімає вибір (як і в звичайному режимі).
+    // Порожнє місце полотна: якщо полотно не вміщається в #stage (у звичайному
+    // чи повноекранному режимі), перетягування панорамує його, а простий клік знімає вибір.
     if (!vertexGroup && !body) {
-      if (fullscreenActive && (fsCamera.w > fsCamera.viewW + 0.5 || fsCamera.h > fsCamera.viewH + 0.5)) {
+      if (isCameraPannable()) {
         event.preventDefault();
         closePalette();
         activePointer = event.pointerId;
@@ -2042,8 +2220,8 @@
         drag = {
           startClientX: event.clientX,
           startClientY: event.clientY,
-          startX: fsCamera.x,
-          startY: fsCamera.y,
+          startX: camera.x,
+          startY: camera.y,
           moved: false,
         };
         stage.classList.add('is-pointer-focus', 'is-dragging');
@@ -2126,7 +2304,7 @@
       const dx = event.clientX - drag.startClientX;
       const dy = event.clientY - drag.startClientY;
       if (!drag.moved && Math.hypot(dx, dy) > 3) drag.moved = true;
-      setFullscreenPan(drag.startX + dx, drag.startY + dy);
+      setCameraPan(drag.startX + dx, drag.startY + dy);
       return;
     }
 
@@ -2135,12 +2313,13 @@
 
     event.preventDefault();
     const point = toStagePoint(event);
+    const safe = canvasRect();
 
     if (mode === 'move') {
       const rawDx = point.x - drag.startPointer.x;
       const rawDy = point.y - drag.startPointer.y;
-      const dx = clampDelta(rawDx, INSETS.left - drag.startBounds.left, view.w - INSETS.right - drag.startBounds.right);
-      const dy = clampDelta(rawDy, INSETS.top - drag.startBounds.top, view.h - INSETS.bottom - drag.startBounds.bottom);
+      const dx = clampDelta(rawDx, safe.left - drag.startBounds.left, safe.right - drag.startBounds.right);
+      const dy = clampDelta(rawDy, safe.top - drag.startBounds.top, safe.bottom - drag.startBounds.bottom);
 
       if (isPointsShape(shape)) {
         keysFor(shape).forEach((key) => {
@@ -2158,8 +2337,8 @@
 
     // Точка під вказівником у межах безпечної зони полотна.
     const raw = {
-      x: clamp(point.x, INSETS.left, view.w - INSETS.right),
-      y: clamp(point.y, INSETS.top, view.h - INSETS.bottom),
+      x: clamp(point.x, safe.left, safe.right),
+      y: clamp(point.y, safe.top, safe.bottom),
     };
 
     if (isPointsShape(shape)) {
@@ -2168,8 +2347,8 @@
       const snap = findSnapTarget(shape, raw, shape.type === 'line');
       const next = snap
         ? {
-          x: clamp(snap.x, INSETS.left, view.w - INSETS.right),
-          y: clamp(snap.y, INSETS.top, view.h - INSETS.bottom),
+          x: clamp(snap.x, safe.left, safe.right),
+          y: clamp(snap.y, safe.top, safe.bottom),
         }
         : raw;
 
@@ -2178,10 +2357,10 @@
       showSnapMarker(snap ? next : null);
     } else if (shape.type === 'circle') {
       const limit = Math.max(1, Math.min(
-        shape.cx - INSETS.left,
-        view.w - INSETS.right - shape.cx,
-        shape.cy - INSETS.top,
-        view.h - INSETS.bottom - shape.cy,
+        shape.cx - safe.left,
+        safe.right - shape.cx,
+        shape.cy - safe.top,
+        safe.bottom - shape.cy,
       ));
       const radius = clamp(
         Math.hypot(raw.x - shape.cx, raw.y - shape.cy),
@@ -2193,10 +2372,10 @@
       showSnapMarker(null);
     } else if (shape.type === 'ellipse') {
       if (mode === 'E' || mode === 'W') {
-        const limit = Math.max(1, Math.min(shape.cx - INSETS.left, view.w - INSETS.right - shape.cx));
+        const limit = Math.max(1, Math.min(shape.cx - safe.left, safe.right - shape.cx));
         shape.rx = clamp(Math.abs(raw.x - shape.cx), Math.min(MIN_HALF, limit), limit);
       } else {
-        const limit = Math.max(1, Math.min(shape.cy - INSETS.top, view.h - INSETS.bottom - shape.cy));
+        const limit = Math.max(1, Math.min(shape.cy - safe.top, safe.bottom - shape.cy));
         shape.ry = clamp(Math.abs(raw.y - shape.cy), Math.min(MIN_HALF, limit), limit);
       }
       showSnapMarker(null);
@@ -2204,8 +2383,8 @@
       const snap = findSnapTarget(shape, raw, false);
       const next = snap
         ? {
-          x: clamp(snap.x, INSETS.left, view.w - INSETS.right),
-          y: clamp(snap.y, INSETS.top, view.h - INSETS.bottom),
+          x: clamp(snap.x, safe.left, safe.right),
+          y: clamp(snap.y, safe.top, safe.bottom),
         }
         : raw;
       resizeRectFromHandle(shape, mode, next);
@@ -2245,6 +2424,8 @@
       stage.focus({ preventScroll: true });
       if (selectedId !== null) selectShape(null);
     }
+
+    if (pointerId !== null) render();
   }
 
   /* ---------- Клавіатура ---------- */
@@ -2345,6 +2526,9 @@
     bgFillBtn.addEventListener('click', () => setBackgroundFilled(true));
     bgColorPicker.addEventListener('input', () => setBackgroundColor(bgColorPicker.value));
     bgColorPicker.addEventListener('change', () => setBackgroundColor(bgColorPicker.value));
+    if (canvasSizeSelect) {
+      canvasSizeSelect.addEventListener('change', () => setCanvasSize(canvasSizeSelect.value));
+    }
 
     resetBtn.addEventListener('click', resetAll);
     exportBtn.addEventListener('click', exportPng);
@@ -2364,6 +2548,9 @@
       setFullscreen(false);
       fullscreenBtn.focus();
     });
+    zoomOutBtn.addEventListener('click', () => setZoom(zoomPercent - ZOOM_STEP));
+    zoomResetBtn.addEventListener('click', () => setZoom(ZOOM_DEFAULT));
+    zoomInBtn.addEventListener('click', () => setZoom(zoomPercent + ZOOM_STEP));
 
     addTriangleBtn.addEventListener('click', addTriangle);
     addTrapezoidBtn.addEventListener('click', addTrapezoid);
@@ -2379,10 +2566,7 @@
   }
 
   function observeResize() {
-    const onResize = () => {
-      if (fullscreenActive) updateFullscreenCamera(false);
-      else handleResize();
-    };
+    const onResize = () => handleResize();
     if (typeof ResizeObserver === 'function') {
       const observer = new ResizeObserver(onResize);
       observer.observe(stage);
@@ -2397,7 +2581,9 @@
   paletteControllers.forEach(buildBaseSwatches);
   buildRecentSwatches();
   bindEvents();
-  measureStage();
+  syncCanvasSizeControl();
+  syncZoomControl();
+  measureStage(true);
   initialized = true;
   shapes = [];
   selectedId = null;
