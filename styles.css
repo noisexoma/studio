@@ -145,7 +145,15 @@ label {
 .brand {
   display: flex;
   align-items: center;
+  gap: 10px;
   min-width: 0;
+}
+
+.brand-logo {
+  flex: 0 0 auto;
+  display: block;
+  width: 28px;
+  height: 28px;
 }
 
 .brand-name {
@@ -1574,6 +1582,15 @@ html.is-canvas-fullscreen body {
     padding: 0 2px;
   }
 
+  .brand {
+    gap: 8px;
+  }
+
+  .brand-logo {
+    width: 26px;
+    height: 26px;
+  }
+
   .brand-name {
     font-size: 12px;
     letter-spacing: 0.14em;
@@ -1801,6 +1818,15 @@ html.is-canvas-fullscreen body {
   .selection-count {
     padding: 3px 5px;
     font-size: 10px;
+  }
+
+  .brand {
+    gap: 7px;
+  }
+
+  .brand-logo {
+    width: 24px;
+    height: 24px;
   }
 
   .brand-name {
